@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>쏙! 베이글 — 테스트 기록 모으기</title>
+<style>
+  :root{--bg:#161C1A;--panel:#1F2725;--text:#E3E2DA;--sub:#8E948D;--hot:#FF8A3D;--data:#9FC7B8}
+  *{box-sizing:border-box;margin:0}
+  body{background:var(--bg);color:var(--text);font-family:"Pretendard","Apple SD Gothic Neo","Noto Sans KR",system-ui,sans-serif;padding:24px;max-width:860px;margin:auto;line-height:1.5}
+  h1{font-size:22px;margin-bottom:6px} p{color:var(--sub);font-size:14px;margin-bottom:14px}
+  textarea{width:100%;height:150px;background:var(--panel);color:var(--text);border:1px solid #3A4743;border-radius:10px;padding:10px;font-size:12px}
+  .row{display:flex;gap:10px;margin:10px 0 20px;flex-wrap:wrap}
+  button,label.f{height:40px;padding:0 16px;border:0;border-radius:10px;background:var(--hot);color:#111;font-weight:800;font-size:14px;cursor:pointer;display:inline-flex;align-items:center}
+  label.f{background:#26302D;color:var(--text);border:1px solid #3A4743} input[type=file]{display:none}
+  .kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px}
+  .kpi div{background:var(--panel);border-radius:12px;padding:12px} .kpi b{display:block;font-size:24px;color:var(--data)} .kpi span{font-size:12px;color:var(--sub)}
+  table{width:100%;border-collapse:collapse;font-size:13px} td,th{padding:6px;border-bottom:1px solid #2C3633;text-align:left} th{color:var(--sub);font-weight:500}
+  @media (max-width:600px){body{padding:16px}.kpi{grid-template-columns:1fr 1fr}.kpi b{font-size:20px}button,label.f{padding:0 12px;font-size:13px}#tb{display:block;overflow-x:auto}}
+</style>
+</head>
+<body>
+<h1>테스트 기록 모으기</h1>
+<p>테스트한 사람들이 게임의 <b>?log=1</b> 화면에서 「기록 복사」로 보낸 글(JSON)이나 「요약 CSV」 파일을 여기에 붙여 넣거나 고르면, 사람별 표와 중앙값을 계산합니다. 모든 계산은 이 브라우저 안에서만 하고 어디로도 보내지 않습니다.</p>
+<textarea id="box" placeholder='{"app":"ssok-bagel", ...} 를 한 줄에 하나씩 붙여 넣기'></textarea>
+<div class="row">
+  <button id="go">계산하기</button>
+  <label class="f">파일 고르기(.json/.csv)<input id="files" type="file" multiple accept=".json,.csv,text/csv,application/json"></label>
+  <button id="dl" style="background:#26302D;color:var(--text);border:1px solid #3A4743">모은 표 CSV 저장</button>
+</div>
+<div class="kpi">
+  <div><span>참가자</span><b id="k1">-</b></div>
+  <div><span>첫 탭까지 중앙값</span><b id="k2">-</b></div>
+  <div><span>한 판 더 누른 사람 비율</span><b id="k3">-</b></div>
+  <div><span>다음 날 이후 다시 온 사람</span><b id="k4">-</b></div>
+</div>
+<table id="tb"></table>
+<script>
+(() => {
+const KEYS = ["who","first_visit","first_tap_s","runs","retries","retry_rate","avg_retry_s","avg_play_s","return_days","best"];
+let rows = [];
+function parseText(t){
+  const out = [];
+  // JSON 덩어리(한 줄에 하나, 또는 여러 개가 이어 붙은 것)
+  const js = t.match(/\{"app":"ssok-bagel"[\s\S]*?"events":\[[\s\S]*?\]\}/g) || [];
+  js.forEach(j => { try { const o = JSON.parse(j); if (o.summary) out.push(o.summary); } catch(e) {} });
+  // CSV(머리줄 who,first_visit,...)
+  const lines = t.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].startsWith("who,")) {
+      const h = lines[i].split(",");
+      for (let k = i + 1; k < lines.length && lines[k] && !lines[k].startsWith("who,") && !lines[k].startsWith("{"); k++) {
+        const v = lines[k].split(","), o = {}; h.forEach((key, n) => o[key] = v[n]); out.push(o);
+      }
+    }
+  }
+  return out;
+}
+const median = a => { if (!a.length) return null; const s = a.slice().sort((x,y) => x-y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m-1] + s[m]) / 2; };
+function render(){
+  const byWho = {}; rows.forEach(r => byWho[r.who] = r); const list = Object.values(byWho);
+  const taps = list.map(r => parseFloat(r.first_tap_s)).filter(v => !isNaN(v));
+  const n = list.length;
+  document.getElementById("k1").textContent = n + "명";
+  const md = median(taps); document.getElementById("k2").textContent = md == null ? "-" : md.toFixed(1) + "초";
+  document.getElementById("k3").textContent = n ? Math.round(100 * list.filter(r => +r.retries > 0).length / n) + "%" : "-";
+  document.getElementById("k4").textContent = n ? list.filter(r => +r.return_days > 0).length + "명" : "-";
+  const lab = {who:"별칭",first_visit:"첫 방문",first_tap_s:"첫 탭(초)",runs:"판 수",retries:"다시 하기",retry_rate:"다시 하기/판",avg_retry_s:"다시 하기까지(초)",avg_play_s:"한 판(초)",return_days:"다시 온 날",best:"최고"};
+  document.getElementById("tb").innerHTML = "<tr>" + KEYS.map(k => "<th>" + lab[k] + "</th>").join("") + "</tr>" +
+    list.map(r => "<tr>" + KEYS.map(k => "<td>" + String(r[k] == null ? "" : r[k]).replace(/[<>&]/g, "") + "</td>").join("") + "</tr>").join("");
+  window._list = list;
+}
+document.getElementById("go").onclick = () => { rows = rows.concat(parseText(document.getElementById("box").value)); render(); };
+document.getElementById("files").onchange = e => {
+  const fs = [...e.target.files]; let left = fs.length;
+  fs.forEach(f => { const r = new FileReader(); r.onload = () => { rows = rows.concat(parseText(r.result)); if (--left === 0) render(); }; r.readAsText(f); });
+};
+document.getElementById("dl").onclick = () => {
+  const list = window._list || []; const csv = KEYS.join(",") + "\n" + list.map(r => KEYS.map(k => r[k] == null ? "" : r[k]).join(",")).join("\n") + "\n";
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], {type:"text/csv"})); a.download = "ssok_all_testers.csv"; a.click();
+};
+})();
+</script>
+</body>
+</html>
